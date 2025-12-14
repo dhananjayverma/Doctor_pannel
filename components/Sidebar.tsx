@@ -31,6 +31,12 @@ const navigation: NavItem[] = [
     description: "Set availability and slots",
   },
   {
+    name: "Wallet",
+    href: "/wallet",
+    icon: "💰",
+    description: "View received payments",
+  },
+  {
     name: "Notifications",
     href: "/news",
     icon: "🔔",

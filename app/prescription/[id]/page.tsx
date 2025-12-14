@@ -48,6 +48,9 @@ export default function PrescriptionPage() {
   const [submitting, setSubmitting] = useState(false);
   const [user, setUser] = useState<any>(null);
   const [token, setToken] = useState<string | null>(null);
+  const [pharmacies, setPharmacies] = useState<any[]>([]);
+  const [selectedPharmacyId, setSelectedPharmacyId] = useState<string>("");
+  const [showPharmacySelection, setShowPharmacySelection] = useState(false);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -68,6 +71,22 @@ export default function PrescriptionPage() {
       }
     }
   }, [router]);
+
+  useEffect(() => {
+    if (!token) return;
+    
+    // Load pharmacies
+    const fetchPharmacies = async () => {
+      try {
+        const data = await apiGet<any>("/api/public/pharmacies");
+        setPharmacies(Array.isArray(data?.data) ? data.data : (Array.isArray(data) ? data : []));
+      } catch (error) {
+        console.error("Error fetching pharmacies:", error);
+      }
+    };
+    
+    fetchPharmacies();
+  }, [token]);
 
   useEffect(() => {
     if (!token || !appointmentId) return;
@@ -157,10 +176,18 @@ export default function PrescriptionPage() {
         }
       }
 
-      const prescription = await apiPost("/api/prescriptions", {
+      // Show pharmacy selection if not already selected
+      if (!selectedPharmacyId) {
+        setShowPharmacySelection(true);
+        alert("Please select a pharmacy to send the prescription to");
+        return;
+      }
+
+      const prescription = await apiPost<{ _id: string }>("/api/prescriptions", {
         appointmentId: appointment._id,
         doctorId: user.id,
         patientId: appointment.patientId,
+        pharmacyId: selectedPharmacyId,
         items: validItems,
         notes: notes || undefined,
         suggestions: diagnosis ? `Diagnosis: ${diagnosis}. ${notes || ""}`.trim() : notes || undefined,
@@ -255,6 +282,79 @@ export default function PrescriptionPage() {
     >
       <div className="max-w-5xl mx-auto space-y-6">
         <form onSubmit={handleSubmit} className="space-y-6">
+          {/* Pharmacy Selection */}
+          {showPharmacySelection && (
+            <div className="rounded-lg border-2 border-blue-300 bg-blue-50 p-6 shadow-sm">
+              <h2 className="text-xl font-bold text-gray-900 mb-4">🏥 Select Pharmacy</h2>
+              <div className="space-y-2 max-h-64 overflow-y-auto">
+                {pharmacies.length === 0 ? (
+                  <p className="text-gray-600">Loading pharmacies...</p>
+                ) : (
+                  pharmacies.map((pharmacy: any) => (
+                    <label
+                      key={pharmacy._id}
+                      className={`flex items-center p-4 border-2 rounded-lg cursor-pointer transition-all ${
+                        selectedPharmacyId === pharmacy._id
+                          ? "border-blue-600 bg-white shadow-md"
+                          : "border-gray-200 bg-white hover:border-blue-300"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="pharmacy"
+                        value={pharmacy._id}
+                        checked={selectedPharmacyId === pharmacy._id}
+                        onChange={(e) => {
+                          setSelectedPharmacyId(e.target.value);
+                          setShowPharmacySelection(false);
+                        }}
+                        className="mr-3 w-5 h-5 text-blue-600"
+                      />
+                      <div className="flex-1">
+                        <h3 className="font-semibold text-gray-900">{pharmacy.name}</h3>
+                        {pharmacy.address && (
+                          <p className="text-sm text-gray-600">{pharmacy.address}</p>
+                        )}
+                        {pharmacy.phone && (
+                          <p className="text-sm text-gray-500">📞 {pharmacy.phone}</p>
+                        )}
+                      </div>
+                    </label>
+                  ))
+                )}
+              </div>
+              {selectedPharmacyId && (
+                <button
+                  type="button"
+                  onClick={() => setShowPharmacySelection(false)}
+                  className="mt-4 px-4 py-2 bg-blue-900 text-white rounded-lg text-sm font-semibold hover:bg-blue-800"
+                >
+                  Continue
+                </button>
+              )}
+            </div>
+          )}
+
+          {selectedPharmacyId && !showPharmacySelection && (
+            <div className="rounded-lg border border-green-300 bg-green-50 p-4 shadow-sm">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm text-gray-600">Selected Pharmacy:</p>
+                  <p className="font-semibold text-gray-900">
+                    {pharmacies.find((p: any) => p._id === selectedPharmacyId)?.name || "Unknown"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPharmacySelection(true)}
+                  className="text-sm text-blue-600 hover:text-blue-800 font-semibold"
+                >
+                  Change
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Diagnosis */}
           <div className="rounded-lg border border-gray-300 bg-white p-6 shadow-sm">
             <h2 className="text-xl font-bold text-gray-900 mb-4">🔬 Diagnosis</h2>
