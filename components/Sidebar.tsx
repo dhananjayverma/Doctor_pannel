@@ -50,23 +50,16 @@ const navigation: NavItem[] = [
   },
 ];
 
-export default function Sidebar() {
+interface SidebarProps {
+  isMobileOpen: boolean;
+  setIsMobileOpen: (open: boolean) => void;
+}
+
+export default function Sidebar({ isMobileOpen, setIsMobileOpen }: SidebarProps) {
   const pathname = usePathname();
-  const [isMobileOpen, setIsMobileOpen] = useState(false);
 
   return (
     <>
-      {/* Mobile menu button */}
-      <div className="lg:hidden fixed top-20 left-4 z-50">
-        <button
-          onClick={() => setIsMobileOpen(!isMobileOpen)}
-          className="p-2 rounded-lg bg-blue-900 text-white shadow-lg hover:bg-blue-800 transition-colors"
-          aria-label="Toggle menu"
-        >
-          {isMobileOpen ? "✕" : "☰"}
-        </button>
-      </div>
-
       {/* Mobile overlay */}
       {isMobileOpen && (
         <div
@@ -79,9 +72,9 @@ export default function Sidebar() {
       <aside
         className={`
           fixed top-0 left-0 z-40 h-screen transition-transform duration-300 ease-in-out
-          lg:translate-x-0 lg:static lg:z-auto
-          ${isMobileOpen ? "translate-x-0" : "-translate-x-full"}
-          w-64 bg-white border-r border-gray-200 shadow-lg lg:shadow-none
+          lg:translate-x-0
+          ${isMobileOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"}
+          w-64 bg-white border-r border-gray-200 shadow-lg lg:shadow-sm
         `}
       >
         <div className="flex flex-col h-full">
@@ -105,6 +98,7 @@ export default function Sidebar() {
                   key={item.href}
                   href={item.href}
                   onClick={() => setIsMobileOpen(false)}
+                  className="cursor-pointer"
                   className={`
                     flex items-start gap-3 px-4 py-3 rounded-lg transition-all duration-200
                     ${
