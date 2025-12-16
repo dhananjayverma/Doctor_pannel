@@ -40,6 +40,7 @@ interface Appointment {
   status: string;
   issue: string;
   channel: string;
+  hospitalId?: string;
   hospital?: { name: string };
 }
 
@@ -101,12 +102,12 @@ export default function PatientHistoryPage() {
       
       // Enrich appointments with hospital data
       const enrichedAppointments = await Promise.all(
-        (Array.isArray(appointmentsData) ? appointmentsData : []).map(async (apt) => {
+        (Array.isArray(appointmentsData) ? appointmentsData : []).map(async (apt): Promise<Appointment> => {
           try {
             const hospital = apt.hospitalId 
-              ? await apiGet(`/api/master/hospitals/${apt.hospitalId}`).catch(() => null)
+              ? await apiGet<{ name: string }>(`/api/master/hospitals/${apt.hospitalId}`).catch(() => null)
               : null;
-            return { ...apt, hospital };
+            return { ...apt, hospital: hospital || undefined };
           } catch {
             return apt;
           }

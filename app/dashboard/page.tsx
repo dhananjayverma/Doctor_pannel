@@ -132,7 +132,7 @@ export default function DashboardPage() {
       
       try {
       const [allAppointments] = await Promise.all([
-        apiGet<Appointment[]>(`/api/appointments?doctorId=${user.id}`).catch(() => []),
+        apiGet<any[]>(`/api/appointments?doctorId=${user.id}`).catch(() => []),
       ]);
 
       const appointments = Array.isArray(allAppointments) ? allAppointments : [];
@@ -144,40 +144,108 @@ export default function DashboardPage() {
       tomorrow.setDate(tomorrow.getDate() + 1);
 
       // Filter today's appointments
-      const todayAppts = appointments.filter((apt) => {
+      const todayAppts = appointments.filter((apt: any) => {
         const aptDate = new Date(apt.scheduledAt);
         return aptDate >= todayStart && aptDate < tomorrow && apt.status !== "CANCELLED";
       });
 
       // Filter pending appointments
-      const pending = appointments.filter((apt) => apt.status === "PENDING");
+      const pending = appointments.filter((apt: any) => apt.status === "PENDING");
 
       // Enrich with patient and hospital data
-      const enrichedToday = await Promise.all(
-        todayAppts.map(async (apt) => {
+      const enrichedToday: Appointment[] = await Promise.all(
+        todayAppts.map(async (apt: any): Promise<Appointment> => {
+          let patient: { name: string; phone?: string } | undefined;
+          let hospital: { name: string } | undefined;
+
+          // Fetch patient data
           try {
-            const [patient, hospital] = await Promise.all([
-              apiGet(`/api/users/${apt.patientId}`).catch(() => null),
-              (apt as any).hospitalId ? apiGet(`/api/master/hospitals/${(apt as any).hospitalId}`).catch(() => null) : null,
-            ]);
-            return { ...apt, patient, hospital } as Appointment;
+            const patientData = await apiGet<{ name: string; phone?: string }>(`/api/users/${apt.patientId}`);
+            if (patientData?.name) {
+              patient = {
+                name: String(patientData.name),
+                phone: patientData.phone ? String(patientData.phone) : undefined,
+              };
+            }
           } catch {
-            return apt;
+            // Keep patient as undefined on error
           }
+
+          // Fetch hospital data if hospitalId exists
+          if (apt.hospitalId) {
+            try {
+              const hospitalData = await apiGet<{ name: string }>(`/api/master/hospitals/${apt.hospitalId}`);
+              if (hospitalData?.name) {
+                hospital = {
+                  name: String(hospitalData.name),
+                };
+              }
+            } catch {
+              // Keep hospital as undefined on error
+            }
+          }
+
+          return {
+            _id: String(apt._id ?? ""),
+            patientId: String(apt.patientId ?? ""),
+            patientName: String(apt.patientName ?? ""),
+            age: Number(apt.age ?? 0),
+            issue: String(apt.issue ?? ""),
+            scheduledAt: String(apt.scheduledAt ?? ""),
+            status: String(apt.status ?? ""),
+            channel: String(apt.channel ?? ""),
+            hospitalId: apt.hospitalId ? String(apt.hospitalId) : undefined,
+            patient,
+            hospital,
+          };
         })
       );
 
-      const enrichedPending = await Promise.all(
-        pending.map(async (apt) => {
+      const enrichedPending: Appointment[] = await Promise.all(
+        pending.map(async (apt: any): Promise<Appointment> => {
+          let patient: { name: string; phone?: string } | undefined;
+          let hospital: { name: string } | undefined;
+
+          // Fetch patient data
           try {
-            const [patient, hospital] = await Promise.all([
-              apiGet(`/api/users/${apt.patientId}`).catch(() => null),
-              (apt as any).hospitalId ? apiGet(`/api/master/hospitals/${(apt as any).hospitalId}`).catch(() => null) : null,
-            ]);
-            return { ...apt, patient, hospital } as Appointment;
+            const patientData = await apiGet<{ name: string; phone?: string }>(`/api/users/${apt.patientId}`);
+            if (patientData?.name) {
+              patient = {
+                name: String(patientData.name),
+                phone: patientData.phone ? String(patientData.phone) : undefined,
+              };
+            }
           } catch {
-            return apt;
+            // Keep patient as undefined on error
           }
+
+          // Fetch hospital data if hospitalId exists
+          if (apt.hospitalId) {
+            try {
+              const hospitalData = await apiGet<{ name: string }>(`/api/master/hospitals/${apt.hospitalId}`);
+              if (hospitalData?.name) {
+                hospital = {
+                  name: String(hospitalData.name),
+                };
+              }
+            } catch {
+              // Keep hospital as undefined on error
+            }
+          }
+
+          return {
+            _id: String(apt._id ?? ""),
+            patientId: String(apt.patientId ?? ""),
+            patientName: String(apt.patientName ?? ""),
+            age: Number(apt.age ?? 0),
+            issue: String(apt.issue ?? ""),
+            scheduledAt: String(apt.scheduledAt ?? ""),
+            status: String(apt.status ?? ""),
+            channel: String(apt.channel ?? ""),
+            hospitalId: apt.hospitalId ? String(apt.hospitalId) : undefined,
+            patient,
+            hospital,
+          };
         })
       );
 

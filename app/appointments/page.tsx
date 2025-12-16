@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { apiGet, apiPatch } from "@/lib/api";
 import { initializeSocket, getSocket, onSocketEvent, offSocketEvent } from "@/lib/socket";
@@ -23,7 +23,7 @@ interface Appointment {
   hospital?: { name: string };
 }
 
-export default function AppointmentsPage() {
+function AppointmentsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [appointments, setAppointments] = useState<Appointment[]>([]);
@@ -57,21 +57,58 @@ export default function AppointmentsPage() {
     
     try {
       const statusFilter = filter !== "all" ? `&status=${filter.toUpperCase()}` : "";
-      const data = await apiGet<Appointment[]>(`/api/appointments?doctorId=${user.id}${statusFilter}`);
+      const data = await apiGet<any[]>(`/api/appointments?doctorId=${user.id}${statusFilter}`);
       const appointmentsList = Array.isArray(data) ? data : [];
       
       // Enrich with patient and hospital data
-      const enrichedAppointments = await Promise.all(
-        appointmentsList.map(async (apt) => {
+      const enrichedAppointments: Appointment[] = await Promise.all(
+        appointmentsList.map(async (apt: any): Promise<Appointment> => {
+          let patient: { name: string; phone?: string } | undefined;
+          let hospital: { name: string } | undefined;
+
+          // Fetch patient data
           try {
-            const [patient, hospital] = await Promise.all([
-              apiGet(`/api/users/${apt.patientId}`).catch(() => null),
-              apt.hospitalId ? apiGet(`/api/master/hospitals/${apt.hospitalId}`).catch(() => null) : null,
-            ]);
-            return { ...apt, patient, hospital };
+            const patientData = await apiGet<{ name: string; phone?: string }>(`/api/users/${apt.patientId}`);
+            if (patientData?.name) {
+              patient = {
+                name: String(patientData.name),
+                phone: patientData.phone ? String(patientData.phone) : undefined,
+              };
+            }
           } catch {
-            return apt;
+            // Keep patient as undefined on error
           }
+
+          // Fetch hospital data if hospitalId exists
+          if (apt.hospitalId) {
+            try {
+              const hospitalData = await apiGet<{ name: string }>(`/api/master/hospitals/${apt.hospitalId}`);
+              if (hospitalData?.name) {
+                hospital = {
+                  name: String(hospitalData.name),
+                };
+              }
+            } catch {
+              // Keep hospital as undefined on error
+            }
+          }
+
+          // Map to Appointment type, ensuring all required fields are present
+          return {
+            _id: String(apt._id ?? ""),
+            patientId: String(apt.patientId ?? ""),
+            patientName: String(apt.patientName ?? ""),
+            age: Number(apt.age ?? 0),
+            address: String(apt.address ?? ""),
+            issue: String(apt.issue ?? ""),
+            scheduledAt: String(apt.scheduledAt ?? ""),
+            status: String(apt.status ?? ""),
+            channel: String(apt.channel ?? ""),
+            reportFile: apt.reportFile ? String(apt.reportFile) : undefined,
+            reportFileName: apt.reportFileName ? String(apt.reportFileName) : undefined,
+            patient,
+            hospital,
+          };
         })
       );
       
@@ -271,6 +308,23 @@ export default function AppointmentsPage() {
         )}
       </div>
     </DashboardLayout>
+  );
+}
+
+export default function AppointmentsPage() {
+  return (
+    <Suspense fallback={
+      <DashboardLayout title="Appointments" description="Loading...">
+        <div className="flex items-center justify-center py-12">
+          <div className="text-center">
+            <div className="inline-block h-8 w-8 animate-spin rounded-full border-4 border-solid border-blue-600 border-r-transparent"></div>
+            <p className="mt-4 text-gray-600">Loading...</p>
+          </div>
+        </div>
+      </DashboardLayout>
+    }>
+      <AppointmentsContent />
+    </Suspense>
   );
 }
 

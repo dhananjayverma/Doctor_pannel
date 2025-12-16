@@ -98,9 +98,8 @@ export default function Sidebar({ isMobileOpen, setIsMobileOpen }: SidebarProps)
                   key={item.href}
                   href={item.href}
                   onClick={() => setIsMobileOpen(false)}
-                  className="cursor-pointer"
                   className={`
-                    flex items-start gap-3 px-4 py-3 rounded-lg transition-all duration-200
+                    flex items-start gap-3 px-4 py-3 rounded-lg transition-all duration-200 cursor-pointer
                     ${
                       isActive
                         ? "bg-blue-50 text-blue-900 border-l-4 border-blue-900 shadow-sm"

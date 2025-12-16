@@ -188,9 +188,9 @@ export default function SchedulePage() {
   const handleToggleSlotBlock = async (slotId: string, isBlocked: boolean) => {
     try {
       if (isBlocked) {
-        await apiPost(`/api/schedules/slots/${slotId}/unblock`);
+        await apiPost(`/api/schedules/slots/${slotId}/unblock`, {});
       } else {
-        await apiPost(`/api/schedules/slots/${slotId}/block`);
+        await apiPost(`/api/schedules/slots/${slotId}/block`, {});
       }
       fetchUpcomingSlots();
     } catch (error: any) {
