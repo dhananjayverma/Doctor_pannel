@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { apiGet, apiPatch } from "@/lib/api";
-import { initializeSocket, getSocket, onSocketEvent, offSocketEvent } from "@/lib/socket";
+import { getSocket, onSocketEvent, offSocketEvent } from "@/lib/socket";
 import DashboardLayout from "@/components/DashboardLayout";
 
 interface Notification {
@@ -39,8 +39,7 @@ export default function NewsPage() {
       setUser(JSON.parse(storedUser));
       setToken(storedToken);
       
-      // Initialize socket
-      initializeSocket(storedToken);
+      // Socket is already initialized in SocketProvider, no need to initialize again
     }
   }, [router]);
 

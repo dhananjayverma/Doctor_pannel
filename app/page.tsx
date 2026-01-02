@@ -3,9 +3,9 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { apiPost, apiPatch } from "@/lib/api";
-import { initializeSocket, getSocket } from "@/lib/socket";
+import { getSocket } from "@/lib/socket";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:4000";
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE;
 
 export default function LoginPage() {
   const router = useRouter();
@@ -55,8 +55,8 @@ export default function LoginPage() {
         localStorage.setItem("token", data.token);
         localStorage.setItem("user", JSON.stringify(data.user));
         
-        // Initialize socket connection first
-        const socket = initializeSocket(data.token);
+        // Socket is already initialized in SocketProvider, just get it
+        const socket = getSocket();
         const userId = data.user.id || data.user._id;
         
         // Register user as online with backend immediately

@@ -58,7 +58,18 @@ export default function Navbar({ user, onMenuToggle }: NavbarProps) {
     // Listen for new notifications
     const socket = getSocket();
     if (socket) {
-      const handleNewNotification = () => {
+      const handleNewNotification = (data?: any) => {
+        // For message:created, check if it's not from current user
+        if (data && data.message) {
+          const storedUser = typeof window !== "undefined" ? localStorage.getItem("user") : null;
+          if (storedUser) {
+            const currentUser = JSON.parse(storedUser);
+            const userId = currentUser.id || currentUser._id;
+            if (data.message.senderId === userId) {
+              return; // Don't show notification for own messages
+            }
+          }
+        }
         // Only refetch if we have a token
         const currentToken = typeof window !== "undefined" ? localStorage.getItem("token") : null;
         if (currentToken) {
@@ -68,10 +79,12 @@ export default function Navbar({ user, onMenuToggle }: NavbarProps) {
 
       onSocketEvent("notification:new", handleNewNotification);
       onSocketEvent("appointment:created", handleNewNotification);
+      onSocketEvent("message:created", handleNewNotification);
       
       return () => {
         offSocketEvent("notification:new", handleNewNotification);
         offSocketEvent("appointment:created", handleNewNotification);
+        offSocketEvent("message:created", handleNewNotification);
       };
     }
   }, []);
@@ -87,7 +100,7 @@ export default function Navbar({ user, onMenuToggle }: NavbarProps) {
       // Register user as offline with backend and update status before logout
       if (userId && token) {
         try {
-          const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:4000";
+          const API_BASE = process.env.NEXT_PUBLIC_API_BASE;
           
           // Register user as offline with backend (tracks logout time)
           await fetch(`${API_BASE}/api/users/${userId}/offline`, {

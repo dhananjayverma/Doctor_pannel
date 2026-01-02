@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiGet, apiPost, apiDelete, apiPatch } from "@/lib/api";
 import DashboardLayout from "@/components/DashboardLayout";
+import { initializeSocket, getSocket, onSocketEvent, offSocketEvent } from "@/lib/socket";
 
 interface Schedule {
   _id: string;
@@ -98,7 +99,39 @@ export default function SchedulePage() {
   useEffect(() => {
     if (!token || !user?.id) return;
     fetchSchedules();
+    
+    // Socket is already initialized in SocketProvider, no need to initialize again
   }, [token, user?.id]);
+  
+  // Listen for real-time slot updates
+  useEffect(() => {
+    if (!token || !user?.id) return;
+    
+    const socket = getSocket();
+    if (!socket) return;
+    
+    const handleSlotUpdate = (data: any) => {
+      // If slot update is for this doctor, refresh slots
+      if (data.doctorId === user.id) {
+        fetchUpcomingSlots();
+      }
+    };
+    
+    const handleSlotsGenerated = (data: any) => {
+      // If slots generated for this doctor, refresh
+      if (data.doctorId === user.id) {
+        fetchUpcomingSlots();
+      }
+    };
+    
+    onSocketEvent("slot:updated", handleSlotUpdate);
+    onSocketEvent("slots:generated", handleSlotsGenerated);
+    
+    return () => {
+      offSocketEvent("slot:updated", handleSlotUpdate);
+      offSocketEvent("slots:generated", handleSlotsGenerated);
+    };
+  }, [token, user?.id, selectedDate]);
 
   useEffect(() => {
     if (!token || !user?.id) return;

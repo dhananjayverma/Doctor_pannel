@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { apiGet, apiPatch } from "@/lib/api";
-import { initializeSocket, getSocket, onSocketEvent, offSocketEvent } from "@/lib/socket";
+import { getSocket, onSocketEvent, offSocketEvent } from "@/lib/socket";
 import DashboardLayout from "@/components/DashboardLayout";
 
 interface Appointment {
@@ -50,11 +50,12 @@ export default function DashboardPage() {
       setUser(userData);
       setToken(storedToken);
       setIsOnline(userData.status === "AVAILABLE" || !userData.status);
-      const socket = initializeSocket(storedToken);
+      // Socket is already initialized in SocketProvider, just get it
+      const socket = getSocket();
       const userId = userData.id || userData._id;
       
       // Register user as online with backend (tracks login time)
-      const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:4000";
+      const API_BASE = process.env.NEXT_PUBLIC_API_BASE;
       fetch(`${API_BASE}/api/users/${userId}/online`, {
         method: "POST",
         headers: {

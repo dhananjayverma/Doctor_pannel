@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, useMemo } from "react";
 import { useRouter, useParams } from "next/navigation";
 import Link from "next/link";
 import { apiGet, apiPost, apiPatch, apiDelete } from "@/lib/api";
@@ -82,6 +82,8 @@ export default function ConsultationPage() {
   const [reportType, setReportType] = useState("");
   const [reportDescription, setReportDescription] = useState("");
   const [reportRequests, setReportRequests] = useState<any[]>([]);
+  const [selectedReport, setSelectedReport] = useState<{ fileUrl: string; fileName?: string; reportType?: string } | null>(null);
+  const [showReportModal, setShowReportModal] = useState(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -98,9 +100,19 @@ export default function ConsultationPage() {
       
       setUser(JSON.parse(storedUser));
       setToken(storedToken);
-      initializeSocket(storedToken);
+      // Socket is already initialized in SocketProvider, no need to initialize again
     }
   }, [router]);
+
+  const playNotificationSound = () => {
+    try {
+      const audio = new Audio("data:audio/wav;base64,UklGRnoGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQoGAACBhYqFbF1fdJivrJBhNjVgodDbq2EcBj+a2/LDciUFLIHO8tiJNwgZaLvt559NEAxQp+PwtmMcBjiR1/LMeSwFJHfH8N2QQAoUXrTp66hVFApGn+DyvmwhBSuBzvLZiTYIGWi77+efTRAMUKfj8LZjHAY4kdfyzHksBSR3x/Dej0AKE1606euoVRQKRp/g8r5sIQUrgc7y2Yk2CBlou+/nn00QDFCn4/C2YxwGOJHX8sx5LAUkd8fw3o9AChNetOnrqFUUCkaf4PK+bCEFK4HO8tmJNggZaLvv559NEAxQp+PwtmMcBjiR1/LMeSwFJHfH8N6PQAo=");
+      audio.volume = 0.3;
+      audio.play().catch(() => {});
+    } catch (error) {
+      // Ignore audio errors
+    }
+  };
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -126,11 +138,20 @@ export default function ConsultationPage() {
           appointmentData.hospitalId ? apiGet(`/api/master/hospitals/${appointmentData.hospitalId}`).catch(() => null) : null,
         ]);
         
-        setAppointment({ 
+        const updatedAppointment = { 
           ...appointmentData, 
           patient: patient as { name: string; phone?: string; email?: string } | undefined,
           hospital: hospital as { name: string; address?: string } | undefined
-        });
+        };
+        setAppointment(updatedAppointment);
+        
+        // Fetch report requests after appointment is loaded
+        if (updatedAppointment.patientId && user) {
+          // Use setTimeout to ensure state is updated
+          setTimeout(() => {
+            fetchReportRequests();
+          }, 100);
+        }
 
         // Fetch patient record
         try {
@@ -176,27 +197,59 @@ export default function ConsultationPage() {
   useEffect(() => {
     if (!token || !appointmentId) return;
     fetchData();
-    fetchReportRequests();
     
     // Listen for new messages and report updates
     const socket = getSocket();
-    if (socket) {
-      const handleNewMessage = () => {
-        fetchData();
+    if (socket && user) {
+      const handleNewMessage = (data: any) => {
+        // Only update if message is for this appointment and not from current user
+        if (data.appointmentId === appointmentId && data.message?.senderId !== user.id && data.message?.senderId !== user._id) {
+          fetchData();
+          // Play notification sound
+          playNotificationSound();
+        }
       };
-      const handleReportUploaded = () => {
-        fetchReportRequests();
+      const handleReportUploaded = (data: any) => {
+        // Only update if report is for this appointment or if no appointmentId filter
+        if (data) {
+          // Check if the report request belongs to this appointment
+          if (!data.appointmentId || data.appointmentId === appointmentId) {
+            fetchReportRequests();
+            // Play notification sound
+            playNotificationSound();
+          }
+        } else {
+          // If no data, refresh anyway (might be from notification:new event)
+          fetchReportRequests();
+        }
       };
-      onSocketEvent("conversation:messageAdded", handleNewMessage);
+      onSocketEvent("message:created", handleNewMessage);
       onSocketEvent("report:uploaded", handleReportUploaded);
       onSocketEvent("notification:new", handleReportUploaded);
       return () => {
-        offSocketEvent("conversation:messageAdded", handleNewMessage);
+        offSocketEvent("message:created", handleNewMessage);
         offSocketEvent("report:uploaded", handleReportUploaded);
         offSocketEvent("notification:new", handleReportUploaded);
       };
     }
   }, [token, appointmentId]);
+
+  // Memoize doctorId to ensure stable dependency
+  const doctorId = useMemo(() => {
+    return user?.id || user?._id || null;
+  }, [user?.id, user?._id]);
+
+  // Fetch report requests when appointment data is loaded (for page refresh)
+  useEffect(() => {
+    if (appointment?.patientId && doctorId && token && appointmentId) {
+      console.log("Fetching report requests on appointment load:", {
+        patientId: appointment.patientId,
+        doctorId,
+        appointmentId
+      });
+      fetchReportRequests();
+    }
+  }, [appointment?.patientId, doctorId, token, appointmentId]);
 
   const startRecording = async () => {
     if (typeof window === "undefined" || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -324,20 +377,68 @@ export default function ConsultationPage() {
 
   const viewReport = () => {
     if (appointment?.reportFile) {
-      const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:4000";
+      const API_BASE = process.env.NEXT_PUBLIC_API_BASE;
       window.open(`${API_BASE}/api/appointments/${appointmentId}/report`, "_blank");
     }
   };
 
   const fetchReportRequests = async () => {
-    if (!token || !appointment?.patientId) return;
+    if (!token || !user) {
+      console.warn("Cannot fetch report requests: missing token or user");
+      return;
+    }
+    
+    // Get patientId from appointment if available
+    const patientId = appointment?.patientId;
+    if (!patientId) {
+      console.warn("Cannot fetch report requests: patientId not available yet");
+      return;
+    }
+    
     try {
-      // Fetch all report requests for this patient, optionally filter by appointment
-      const requests = await apiGet<any[]>(`/api/report-requests?patientId=${appointment.patientId}`);
-      // Filter to show only requests related to current appointment or all if no appointment filter
-      const filteredRequests = requests?.filter((req: any) => 
-        !req.appointmentId || req.appointmentId === appointmentId
-      ) || [];
+      const doctorId = user.id || user._id;
+      
+      // Fetch all report requests for this patient AND this doctor
+      // This ensures we see all reports requested by this doctor for this patient
+      const requests = await apiGet<any[]>(`/api/report-requests?patientId=${patientId}&doctorId=${doctorId}`);
+      
+      // Show all reports for this patient-doctor combination
+      // Optionally filter by appointmentId if provided, but show all if no appointmentId
+      const filteredRequests = requests?.filter((req: any) => {
+        // Convert both to strings for comparison (handles ObjectId vs string)
+        const reqAppointmentId = req.appointmentId ? String(req.appointmentId) : null;
+        const currentAppointmentId = String(appointmentId);
+        
+        // Show if:
+        // 1. No appointmentId in request (general request for this patient)
+        // 2. appointmentId matches current appointment
+        return !reqAppointmentId || reqAppointmentId === currentAppointmentId;
+      }) || [];
+      
+      console.log("Fetched report requests:", {
+        total: requests?.length || 0,
+        filtered: filteredRequests.length,
+        appointmentId,
+        patientId,
+        doctorId,
+        requests: filteredRequests.map((r: any) => ({ 
+          id: r._id, 
+          type: r.reportType, 
+          status: r.status, 
+          appointmentId: r.appointmentId 
+        }))
+      });
+      
+      // Sort by status: UPLOADED first, then PENDING, then REVIEWED
+      filteredRequests.sort((a: any, b: any) => {
+        if (a.status === "UPLOADED" && b.status !== "UPLOADED") return -1;
+        if (a.status !== "UPLOADED" && b.status === "UPLOADED") return 1;
+        if (a.status === "PENDING" && b.status === "REVIEWED") return -1;
+        if (a.status === "REVIEWED" && b.status === "PENDING") return 1;
+        // Sort by date (newest first) if same status
+        return new Date(b.requestedAt).getTime() - new Date(a.requestedAt).getTime();
+      });
+      
       setReportRequests(filteredRequests);
     } catch (error) {
       console.error("Error fetching report requests:", error);
@@ -379,9 +480,90 @@ export default function ConsultationPage() {
     }
   };
 
-  const viewUploadedReport = (fileUrl: string) => {
-    const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:4000";
-    window.open(`${API_BASE}${fileUrl}`, "_blank");
+  const viewUploadedReport = (fileUrl: string, fileName?: string, reportType?: string) => {
+    if (!fileUrl) {
+      alert("Report file URL is missing. Please contact support.");
+      return;
+    }
+    const API_BASE = process.env.NEXT_PUBLIC_API_BASE;
+    if (!API_BASE) {
+      alert("API base URL is not configured. Please check your environment settings.");
+      return;
+    }
+    // Ensure fileUrl starts with / if it doesn't already
+    const cleanUrl = fileUrl.startsWith("/") ? fileUrl : `/${fileUrl}`;
+    const fullUrl = `${API_BASE}${cleanUrl}`;
+    
+    // Check if it's a PDF file
+    const isPDF = fileName?.toLowerCase().endsWith('.pdf') || fileUrl.toLowerCase().includes('.pdf');
+    
+    if (isPDF) {
+      // Open in modal for PDF viewing
+      setSelectedReport({ fileUrl: fullUrl, fileName, reportType });
+      setShowReportModal(true);
+    } else {
+      // For non-PDF files (images, docs), open in new tab
+      window.open(fullUrl, "_blank");
+    }
+  };
+  
+  const getReportUrl = () => {
+    if (!selectedReport) return "";
+    return selectedReport.fileUrl;
+  };
+
+  const handleDownloadReport = async () => {
+    if (!selectedReport) return;
+    
+    try {
+      const reportUrl = getReportUrl();
+      if (!reportUrl) {
+        alert("Report URL is missing.");
+        return;
+      }
+
+      // Fetch the file as blob
+      const response = await fetch(reportUrl, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      if (!response.ok) {
+        throw new Error("Failed to download report");
+      }
+
+      const blob = await response.blob();
+      
+      // Determine filename - ensure it ends with .pdf
+      let fileName = selectedReport.fileName || "report.pdf";
+      if (!fileName.toLowerCase().endsWith('.pdf')) {
+        // Remove existing extension and add .pdf
+        const nameWithoutExt = fileName.replace(/\.[^/.]+$/, "");
+        fileName = `${nameWithoutExt}.pdf`;
+      }
+
+      // Create a new blob with PDF type to ensure correct MIME type
+      const pdfBlob = new Blob([blob], { type: 'application/pdf' });
+      
+      // Create download link
+      const url = window.URL.createObjectURL(pdfBlob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      link.type = 'application/pdf';
+      document.body.appendChild(link);
+      link.click();
+      
+      // Cleanup
+      setTimeout(() => {
+        document.body.removeChild(link);
+        window.URL.revokeObjectURL(url);
+      }, 100);
+    } catch (error: any) {
+      console.error("Error downloading report:", error);
+      alert("Failed to download report: " + (error.message || "Unknown error"));
+    }
   };
 
   if (loading) {
@@ -588,48 +770,65 @@ export default function ConsultationPage() {
               </div>
             </div>
 
-            {/* Report Requests Section */}
-            {reportRequests.length > 0 && (
-              <div className="rounded-lg border border-gray-300 bg-white p-6 shadow-sm">
-                <h2 className="text-xl font-bold text-gray-900 mb-4">📋 Report Requests</h2>
-                <div className="space-y-3 max-h-64 overflow-y-auto">
+            {/* Report Requests Section - Always Visible */}
+            <div className="rounded-lg border border-gray-300 bg-white p-6 shadow-sm">
+              <h2 className="text-xl font-bold text-gray-900 mb-4">📋 Reports</h2>
+              {reportRequests.length === 0 ? (
+                <div className="text-center py-8 text-gray-500">
+                  <p className="text-sm">No report requests yet.</p>
+                  <p className="text-xs mt-1">Click "Ask for Report" to request a report from the patient.</p>
+                </div>
+              ) : (
+                <div className="space-y-3 max-h-96 overflow-y-auto">
                   {reportRequests.map((request) => (
                     <div
                       key={request._id}
-                      className={`p-3 rounded-lg border ${
+                      className={`p-4 rounded-lg border-2 ${
                         request.status === "UPLOADED"
-                          ? "bg-green-50 border-green-300"
+                          ? "bg-green-50 border-green-400 shadow-md"
                           : request.status === "REVIEWED"
                           ? "bg-blue-50 border-blue-300"
                           : "bg-yellow-50 border-yellow-300"
                       }`}
                     >
-                      <div className="flex items-start justify-between mb-2">
+                      <div className="flex items-start justify-between mb-3">
                         <div className="flex-1">
-                          <p className="font-semibold text-gray-900 text-sm">{request.reportType}</p>
+                          <div className="flex items-center gap-2 mb-1">
+                            <p className="font-bold text-gray-900 text-base">{request.reportType}</p>
+                            {request.status === "UPLOADED" && (
+                              <span className="text-xs bg-green-500 text-white px-2 py-0.5 rounded-full font-bold animate-pulse">
+                                NEW
+                              </span>
+                            )}
+                          </div>
                           {request.description && (
-                            <p className="text-xs text-gray-600 mt-1">{request.description}</p>
+                            <p className="text-sm text-gray-600 mt-1">{request.description}</p>
+                          )}
+                          {request.status === "UPLOADED" && request.fileName && (
+                            <p className="text-xs text-gray-500 mt-1">📎 {request.fileName}</p>
                           )}
                         </div>
                         <span
-                          className={`text-xs px-2 py-1 rounded-full font-medium ${
+                          className={`text-xs px-3 py-1 rounded-full font-bold ${
                             request.status === "UPLOADED"
-                              ? "bg-green-200 text-green-800"
+                              ? "bg-green-500 text-white"
                               : request.status === "REVIEWED"
-                              ? "bg-blue-200 text-blue-800"
-                              : "bg-yellow-200 text-yellow-800"
+                              ? "bg-blue-500 text-white"
+                              : "bg-yellow-500 text-white"
                           }`}
                         >
                           {request.status}
                         </span>
                       </div>
+                      
                       {request.status === "UPLOADED" && request.fileUrl && (
-                        <div className="mt-2 flex gap-2">
+                        <div className="mt-3 flex flex-col gap-2">
                           <button
                             onClick={() => viewUploadedReport(request.fileUrl)}
-                            className="flex-1 rounded-lg bg-green-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-green-700"
+                            className="w-full rounded-lg bg-green-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-green-700 shadow-md transition-all hover:scale-105 flex items-center justify-center gap-2"
                           >
-                            📄 View Report
+                            <span className="text-lg">📄</span>
+                            View Report
                           </button>
                           <button
                             onClick={async () => {
@@ -641,20 +840,38 @@ export default function ConsultationPage() {
                                 alert("Failed to mark as reviewed: " + (error.message || "Unknown error"));
                               }
                             }}
-                            className="flex-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+                            className="w-full rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
                           >
-                            ✓ Mark Reviewed
+                            ✓ Mark as Reviewed
                           </button>
                         </div>
                       )}
-                      <p className="text-xs text-gray-500 mt-2">
+                      
+                      {request.status === "PENDING" && (
+                        <div className="mt-3 text-xs text-gray-500 bg-gray-100 px-3 py-2 rounded">
+                          ⏳ Waiting for patient to upload...
+                        </div>
+                      )}
+                      
+                      {request.status === "REVIEWED" && (
+                        <div className="mt-3 text-xs text-green-600 bg-green-100 px-3 py-2 rounded font-semibold">
+                          ✓ Reviewed
+                        </div>
+                      )}
+                      
+                      <p className="text-xs text-gray-500 mt-3 pt-2 border-t border-gray-200">
                         Requested: {new Date(request.requestedAt).toLocaleString()}
+                        {request.uploadedAt && (
+                          <span className="ml-2">
+                            • Uploaded: {new Date(request.uploadedAt).toLocaleString()}
+                          </span>
+                        )}
                       </p>
                     </div>
                   ))}
                 </div>
-              </div>
-            )}
+              )}
+            </div>
 
             {/* Patient History */}
             {patientRecord && (
@@ -812,6 +1029,52 @@ export default function ConsultationPage() {
                   Request Report
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PDF Report Viewer Modal */}
+      {showReportModal && selectedReport && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-75 p-4">
+          <div className="bg-white rounded-lg shadow-2xl w-full max-w-6xl h-[90vh] flex flex-col">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between p-4 border-b border-gray-200">
+              <div className="flex-1">
+                <h3 className="text-lg font-bold text-gray-900">
+                  📄 {selectedReport.reportType || "Medical Report"}
+                </h3>
+                {selectedReport.fileName && (
+                  <p className="text-sm text-gray-600 mt-1">{selectedReport.fileName}</p>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleDownloadReport}
+                  className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-semibold text-sm"
+                >
+                  ⬇️ Download PDF
+                </button>
+                <button
+                  onClick={() => {
+                    setShowReportModal(false);
+                    setSelectedReport(null);
+                  }}
+                  className="px-4 py-2 bg-gray-200 text-gray-800 rounded-lg hover:bg-gray-300 font-semibold text-sm"
+                >
+                  ✕ Close
+                </button>
+              </div>
+            </div>
+            
+            {/* PDF Viewer */}
+            <div className="flex-1 overflow-hidden">
+              <iframe
+                src={`${getReportUrl()}#toolbar=1&navpanes=1&scrollbar=1`}
+                className="w-full h-full border-0"
+                title="PDF Report Viewer"
+                style={{ minHeight: "100%" }}
+              />
             </div>
           </div>
         </div>
