@@ -52,6 +52,7 @@ export default function SchedulePage() {
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState<any>(null);
   const [token, setToken] = useState<string | null>(null);
+  const [apiError, setApiError] = useState<string | null>(null);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -72,10 +73,16 @@ export default function SchedulePage() {
     if (!token || !user?.id) return;
     
     try {
+      setApiError(null);
       const data = await apiGet<Schedule[]>(`/api/schedules/doctor-schedule/${user.id}`);
       setSchedules(Array.isArray(data) ? data : []);
     } catch (error: any) {
       console.error("Error fetching schedules:", error);
+      if (error.isNetworkError || error.message?.includes("connect to server")) {
+        setApiError("Unable to connect to backend server. Please ensure the server is running on http://localhost:4000");
+      } else {
+        setApiError(error.message || "Failed to load schedules");
+      }
       setSchedules([]);
     } finally {
       setLoading(false);
@@ -92,6 +99,10 @@ export default function SchedulePage() {
       setUpcomingSlots(Array.isArray(slots) ? slots : []);
     } catch (error: any) {
       console.error("Error fetching slots:", error);
+      // Don't show error toast for network errors
+      if (error.isNetworkError) {
+        console.warn("Backend server may not be running:", error.message);
+      }
       setUpcomingSlots([]);
     }
   };
@@ -142,8 +153,8 @@ export default function SchedulePage() {
     e.preventDefault();
     if (!token || !user?.id) return;
 
-    if (isNaN(formData.slotDuration) || formData.slotDuration < 5 || formData.slotDuration > 120) {
-      alert("Slot duration must be between 5 and 120 minutes");
+    if (isNaN(formData.slotDuration) || formData.slotDuration < 30 || formData.slotDuration > 60) {
+      alert("Slot duration must be between 30 and 60 minutes");
       return;
     }
 
@@ -239,6 +250,45 @@ export default function SchedulePage() {
     });
   };
 
+  const formatDate = (dateString: string) => {
+    const date = new Date(dateString);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const slotDate = new Date(date);
+    slotDate.setHours(0, 0, 0, 0);
+    
+    const isToday = slotDate.getTime() === today.getTime();
+    const isTomorrow = slotDate.getTime() === today.getTime() + 86400000;
+    
+    if (isToday) {
+      return "Today";
+    } else if (isTomorrow) {
+      return "Tomorrow";
+    } else {
+      return date.toLocaleDateString("en-US", {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+      });
+    }
+  };
+
+  const getDateStatus = (dateString: string) => {
+    const date = new Date(dateString);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const slotDate = new Date(date);
+    slotDate.setHours(0, 0, 0, 0);
+    
+    if (slotDate.getTime() < today.getTime()) {
+      return "past";
+    } else if (slotDate.getTime() === today.getTime()) {
+      return "today";
+    } else {
+      return "upcoming";
+    }
+  };
+
   if (loading) {
     return (
       <DashboardLayout title="Availability Schedule" description="Loading your schedule...">
@@ -246,6 +296,30 @@ export default function SchedulePage() {
           <div className="text-center">
             <div className="inline-block h-8 w-8 animate-spin rounded-full border-4 border-solid border-blue-600 border-r-transparent"></div>
             <p className="mt-4 text-gray-600">Loading schedule...</p>
+          </div>
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  if (apiError) {
+    return (
+      <DashboardLayout title="Availability Schedule" description="Error loading schedule">
+        <div className="flex items-center justify-center py-12">
+          <div className="text-center max-w-md">
+            <div className="text-4xl mb-4">⚠️</div>
+            <h3 className="text-lg font-semibold text-gray-900 mb-2">Connection Error</h3>
+            <p className="text-gray-600 mb-4">{apiError}</p>
+            <button
+              onClick={() => {
+                setApiError(null);
+                setLoading(true);
+                fetchSchedules();
+              }}
+              className="px-4 py-2 bg-blue-900 text-white rounded-lg font-semibold hover:bg-blue-800"
+            >
+              Retry
+            </button>
           </div>
         </div>
       </DashboardLayout>
@@ -312,18 +386,20 @@ export default function SchedulePage() {
                 </label>
                 <input
                   type="number"
-                  min="5"
-                  max="120"
-                  step="5"
+                  min="30"
+                  max="60"
+                  step="30"
                   value={isNaN(formData.slotDuration) ? "" : formData.slotDuration}
                   onChange={(e) => {
                     const value = parseInt(e.target.value);
-                    setFormData({ ...formData, slotDuration: isNaN(value) ? 30 : value });
+                    // Ensure value is between 30 and 60, and is a multiple of 30
+                    const clampedValue = Math.max(30, Math.min(60, Math.round(value / 30) * 30));
+                    setFormData({ ...formData, slotDuration: isNaN(clampedValue) ? 30 : clampedValue });
                   }}
                   className="w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-gray-900 shadow-sm focus:border-blue-900 focus:ring-2 focus:ring-blue-900/20"
                   required
                 />
-                <p className="mt-1 text-xs text-gray-500">Recommended: 15, 30, 45, or 60 minutes</p>
+                <p className="mt-1 text-xs text-gray-500">Minimum 30 minutes, Maximum 60 minutes (in 30-minute increments)</p>
               </div>
 
               <div>
@@ -457,8 +533,11 @@ export default function SchedulePage() {
         {/* Upcoming Slots Management */}
         {schedules.length > 0 && (
           <div className="rounded-lg border border-gray-300 bg-white p-6 shadow-sm">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-xl font-bold text-gray-900">📆 Manage Upcoming Slots</h2>
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-4">
+              <div>
+                <h2 className="text-xl font-bold text-gray-900">📆 Manage Slots</h2>
+                <p className="text-sm text-gray-600 mt-1">View and manage your slots by date</p>
+              </div>
               <div>
                 <label className="block text-sm font-semibold text-gray-900 mb-2">Select Date</label>
                 <input
@@ -470,6 +549,26 @@ export default function SchedulePage() {
                 />
               </div>
             </div>
+            
+            {/* Date Info */}
+            <div className="mb-4 p-3 rounded-lg bg-blue-50 border border-blue-200">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-semibold text-blue-900">
+                  📅 {formatDate(selectedDate)}
+                </span>
+                {getDateStatus(selectedDate) === "today" && (
+                  <span className="px-2 py-1 text-xs font-semibold bg-blue-600 text-white rounded">
+                    Current Date
+                  </span>
+                )}
+                {getDateStatus(selectedDate) === "upcoming" && (
+                  <span className="px-2 py-1 text-xs font-semibold bg-green-600 text-white rounded">
+                    Upcoming
+                  </span>
+                )}
+              </div>
+            </div>
+
             {upcomingSlots.length === 0 ? (
               <div className="text-center py-8">
                 <p className="text-gray-600">No slots available for this date.</p>
@@ -478,44 +577,68 @@ export default function SchedulePage() {
                 </p>
               </div>
             ) : (
-              <div className="grid gap-3 md:grid-cols-4 lg:grid-cols-6">
-                {upcomingSlots.map((slot) => (
-                  <div
-                    key={slot._id}
-                    className={`rounded-lg border-2 p-3 text-center ${
-                      slot.isBlocked
-                        ? "border-red-300 bg-red-50"
-                        : slot.isBooked
-                        ? "border-yellow-300 bg-yellow-50"
-                        : "border-green-300 bg-green-50"
-                    }`}
-                  >
-                    <p className="font-semibold text-gray-900 text-sm mb-2">
-                      {formatTime(slot.startTime)}
-                    </p>
-                    <div className="space-y-1 mb-2">
-                      {slot.isBlocked && (
-                        <span className="text-xs font-semibold text-red-700">🚫 Blocked</span>
-                      )}
-                      {slot.isBooked && !slot.isBlocked && (
-                        <span className="text-xs font-semibold text-yellow-700">📅 Booked</span>
-                      )}
-                      {!slot.isBooked && !slot.isBlocked && (
-                        <span className="text-xs font-semibold text-green-700">✓ Available</span>
-                      )}
-                    </div>
-                    <button
-                      onClick={() => handleToggleSlotBlock(slot._id, slot.isBlocked)}
-                      className={`w-full rounded-lg px-2 py-1 text-xs font-semibold text-white shadow-sm ${
-                        slot.isBlocked
-                          ? "bg-green-600 hover:bg-green-700"
-                          : "bg-red-600 hover:bg-red-700"
-                      }`}
-                    >
-                      {slot.isBlocked ? "Unblock" : "Block"}
-                    </button>
+              <div>
+                <div className="mb-3 flex items-center gap-4 text-xs font-semibold text-gray-700">
+                  <div className="flex items-center gap-1">
+                    <div className="w-3 h-3 rounded bg-green-300"></div>
+                    <span>Available</span>
                   </div>
-                ))}
+                  <div className="flex items-center gap-1">
+                    <div className="w-3 h-3 rounded bg-yellow-300"></div>
+                    <span>Booked</span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <div className="w-3 h-3 rounded bg-red-300"></div>
+                    <span>Blocked</span>
+                  </div>
+                </div>
+                <div className="grid gap-3 md:grid-cols-4 lg:grid-cols-6">
+                  {upcomingSlots.map((slot) => {
+                    const slotDate = new Date(slot.startTime);
+                    const slotDateStatus = getDateStatus(slot.startTime);
+                    
+                    return (
+                      <div
+                        key={slot._id}
+                        className={`rounded-lg border-2 p-3 text-center transition-all ${
+                          slot.isBlocked
+                            ? "border-red-300 bg-red-50 hover:shadow-md"
+                            : slot.isBooked
+                            ? "border-yellow-300 bg-yellow-50 hover:shadow-md"
+                            : "border-green-300 bg-green-50 hover:shadow-md"
+                        }`}
+                      >
+                        <p className="font-semibold text-gray-900 text-sm mb-1">
+                          {formatTime(slot.startTime)}
+                        </p>
+                        <p className="text-xs text-gray-500 mb-2">
+                          {formatDate(slot.startTime)}
+                        </p>
+                        <div className="space-y-1 mb-2">
+                          {slot.isBlocked && (
+                            <span className="text-xs font-semibold text-red-700">🚫 Blocked</span>
+                          )}
+                          {slot.isBooked && !slot.isBlocked && (
+                            <span className="text-xs font-semibold text-yellow-700">📅 Booked</span>
+                          )}
+                          {!slot.isBooked && !slot.isBlocked && (
+                            <span className="text-xs font-semibold text-green-700">✓ Available</span>
+                          )}
+                        </div>
+                        <button
+                          onClick={() => handleToggleSlotBlock(slot._id, slot.isBlocked)}
+                          className={`w-full rounded-lg px-2 py-1 text-xs font-semibold text-white shadow-sm transition-colors ${
+                            slot.isBlocked
+                              ? "bg-green-600 hover:bg-green-700"
+                              : "bg-red-600 hover:bg-red-700"
+                          }`}
+                        >
+                          {slot.isBlocked ? "Unblock" : "Block"}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>

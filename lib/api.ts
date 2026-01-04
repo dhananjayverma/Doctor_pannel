@@ -5,6 +5,10 @@ export async function apiFetch(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<Response> {
+  if (!API_BASE) {
+    throw new Error("API_BASE is not configured. Please set NEXT_PUBLIC_API_BASE environment variable.");
+  }
+
   const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
 
   const headers: Record<string, string> = {
@@ -17,10 +21,18 @@ export async function apiFetch(
   }
 
   try {
-    const response = await fetch(`${API_BASE}${endpoint}`, {
+    const url = `${API_BASE}${endpoint}`;
+    const response = await fetch(url, {
       ...options,
       headers,
       credentials: "include", // Include cookies in requests
+    }).catch((fetchError: any) => {
+      // Network error - backend not reachable
+      console.error("[API] Fetch failed:", fetchError);
+      const networkError = new Error("Unable to connect to server. Please ensure the backend is running on http://localhost:4000");
+      (networkError as any).isNetworkError = true;
+      (networkError as any).originalError = fetchError;
+      throw networkError;
     });
 
     // Handle authentication errors
@@ -44,11 +56,20 @@ export async function apiFetch(
     if (error.message === "Authentication failed") {
       throw error;
     }
-    console.error("API fetch error:", error);
-    // Provide more helpful error messages for network errors
-    if (error.name === "TypeError" && error.message.includes("fetch")) {
-      throw new Error(`Network error: Unable to connect to server at ${API_BASE}. Please check if the server is running and the API_BASE URL is correct.`);
+    
+    // Re-throw network errors (already handled above)
+    if (error.isNetworkError) {
+      throw error;
     }
+    
+    // Handle other fetch errors
+    if (error.name === "TypeError" || error.message === "Failed to fetch" || error.message?.includes("fetch")) {
+      const networkError = new Error("Unable to connect to server. Please ensure the backend is running on http://localhost:4000");
+      (networkError as any).isNetworkError = true;
+      throw networkError;
+    }
+    
+    console.error("[API] Error:", error);
     throw error;
   }
 }
